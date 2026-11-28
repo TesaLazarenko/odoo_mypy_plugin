@@ -958,6 +958,26 @@ With real recordset types, some plain mypy codes appear more often:
   and `if not partner: raise ...` tested it is the records. mypy narrows no call; the
   context of an environment does not change, so the proof holds while `self` (or the
   environment's name) is not bound again.
+- A **field an assertion of a test uses** reads as set where an empty one fails the
+  test. In the arguments of `self.assert...(...)` of a `unittest.TestCase`, a field is
+  read without `False` where `False` in its place raises: its attribute is read
+  (`self.assertEqual(picking.name.replace("/", ""), "WH")`), it is indexed, sliced or
+  iterated (`[*x.name]`, the `for` of a list, set or dict comprehension), or it is an
+  operand of an arithmetic or ordering operator or the container of `in`
+  (`self.assertTrue("x" in view.key)`, `x.date + timedelta(days=1)`). And where it is the argument itself of an
+  assertion `unittest` defines whose parameter does not take `False`:
+  `self.assertIn("<div>", view.arch)`, `self.assertRegex(activity.note, "x")`,
+  `self.assertCountEqual(x.name, "ab")`. An exception while a test runs fails it as the
+  assertion would, so the test itself reports an empty field there. `False` stays where
+  the argument tests or compares the field (`not x.name`, `x.name == False`, `x.name or
+  ""`, `self.assertEqual(x.name, False)`, `self.assertTrue(x.date)`), where it hands it
+  on (`len(x.name)`, `json.loads(x.payload)`, an item of a list, `(name := x.name)`),
+  inside a lambda or a generator expression (`all(x.name.isdigit() for x in records)`,
+  `assertRaises(Error, lambda: x.name.upper())`), as the argument of `assertLogs`, of
+  an ordering assertion (`assertLess(a.date, b.date)`: overloaded, no one parameter to
+  read) or of an `assert...` method that Odoo or the test defines, and outside
+  assertions (`url = website.domain + "/"`, also in the block of `with
+  self.assertRaises(...):`).
 - A **condition kept in a variable** narrows what it tested: `cron_enabled = cron and
   cron.sudo().active`, then `if async_send and cron_enabled:` leaves `cron` the records
   (not `IrCron | None`); `value = result.get(key) if result else False` then `if value:`

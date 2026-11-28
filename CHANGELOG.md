@@ -25,6 +25,15 @@ License: LGPL-3.0-or-later. Copyright (C) 2026 Taras Shabaranskyi.
   also through a local that may hold it, `rows = ids` then `rows += [0]`): of
   none, Odoo reads `False`. A fact from before a loop does not hold in it when the loop
   binds the name again.
+- A field that an assertion of a test uses where an empty one fails the test reads as
+  set: `self.assertEqual(picking.name.replace("/", ""), "WH")`, `self.assertTrue("x" in
+  view.key)`, `self.assertIn("<div>", view.arch)`, `self.assertRegex(activity.note, ...)`.
+  `False` there raises (an attribute, an index, an iteration, an arithmetic or ordering
+  operator, the container of `in`), or the assertion of `unittest` does on its own
+  argument, and an exception fails a test as the assertion would. A field the argument
+  tests, compares or hands to another call keeps `False` (`x.name == False`,
+  `assertEqual(x.name, False)`, `len(x.name)`), and so does one inside a lambda or a
+  generator expression.
 - `filtered(lambda r: r.f)` keeps the records whose `f` is set, as `filtered("f")` does
   (also each field of `lambda r: r.a and r.b`): their `mapped("f")` has no `False`, also
   through a local bound once to them; nor have the keys of `grouped("f")` of records

@@ -313,6 +313,27 @@ neither). The rule that
 these reads keep `False` until such a test added no error to the benchmarks (Odoo 17,
 18, 19 and 20), so neither form has a site there.
 
+### An empty field in an assertion that does not fail the test
+
+A field an assertion of a test uses reads as set where an empty one raises, since the
+test then fails (`docs/checks.md`). These shapes are not reported though nothing fails:
+
+- two fields that may both be empty under an ordering or arithmetic operator:
+  `self.assertTrue(leave.date_from <= leave.date_to)`, `self.assertFalse(a.day -
+  b.day)`. One empty and one set raise (`False <= date`), which is what mypy reports
+  there; of two empty ones `False <= False` is true and `False - False` is `0`, a pair
+  mypy reports nowhere;
+- one field under an operator `bool` has too, whose value goes on to another call:
+  `self.assertEqual(label(x.name * 2), "xx")`, where `False * 2` is `0`;
+- an assertion whose exception the test expects: `with self.assertRaises(TypeError):
+  self.assertIn("x", order.name)`, one under `try: ... except Exception:`, or one in a
+  function the test gives to `self.assertRaises(TypeError, check)`. The rule does not
+  look at what is around the assertion (a context manager whose `__exit__` may return
+  `True`, as mypy reads it, a `try` with handlers, or what calls a nested function: it
+  is checked as a function of its own).
+
+None of them is in the benchmarked addons of Odoo 18; the test of the rule pins each one.
+
 ### The other side of a model guard on its own line
 
 `env["sale.order"] if "sale.order" in self.env else self.env.ref("sale.x")`, or
@@ -392,6 +413,21 @@ yet. They are work to do:
   and the union keeps the first item), as it does for its own `hasattr`. The views
   given the field by a test kept in a variable (`field = self._fields.get("f")`) are
   checked against this; those of the `in` question are not yet;
+- a field an assertion of a test uses, in the places the rule for assertions leaves
+  (`docs/checks.md`): the left operand of `in` over a string (`self.assertTrue(partner.name
+  in mail.body)`; with a field on each side the report names the left one once the right
+  reads as set), an argument of a call that surely raises on `False` (`len(x.name)`,
+  `literal_eval(mailing.mailing_domain)`: 9 lines of
+  `mass_mailing/tests/test_mailing_internals.py` on Odoo 18), a lambda or a generator
+  that `filtered`, `sorted` or `all` run at once (`all(order.access_token in
+  mail.body_html for order in orders)`,
+  `website_sale/tests/test_website_sale_cart_recovery.py:124`), the argument of an
+  ordering assertion (`assertLess(a.date, b.date)`, overloaded in typeshed, while
+  `assertTrue(a.date < b.date)` is covered) or of an assertion Odoo defines
+  (`assertXMLEqual`), `display_name` on Odoo 17-18 with `required_values = false`, and a
+  local bound to the field before the assertion (`deadline = move.date_deadline`, then
+  `self.assertEqual(x, deadline + timedelta(days=1))`:
+  `purchase_stock/tests/test_old_rules.py:294`);
 - reads of a field where a test says it is missing that are not reported. mypy gives
   the records the field in both branches of `if "f" in records:` (it narrows the operand
   of `in` to the recorded type either way and calls no hook where a branch begins), so

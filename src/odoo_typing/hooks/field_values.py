@@ -6,9 +6,12 @@ from typing import TypeGuard
 
 from mypy.lookup import lookup_fully_qualified
 from mypy.nodes import (
+    Block,
+    CallExpr,
     Context,
     Expression,
     FuncDef,
+    FuncItem,
     MemberExpr,
     MypyFile,
     NameExpr,
@@ -33,6 +36,7 @@ from mypy.types import (
     Type,
     TypeOfAny,
     TypeType,
+    TypeVarType,
     UnionType,
     get_proper_type,
 )
@@ -41,8 +45,10 @@ from mypy.types import (
 # After mypy.types: these modules import each other at import time.
 from mypy.checker import TypeChecker
 from mypy.maptype import map_instance_to_supertype
+from mypy.subtypes import is_subtype
 from mypy.typeops import make_simplified_union
 
+from odoo_typing.asserted import RAISES, Reads, assertion_reads
 from odoo_typing.classes import instance_of, receiver_type
 from odoo_typing.compat import OdooProfile
 from odoo_typing.hooks.models import Hooks
@@ -67,6 +73,7 @@ FILTER = "builtins.filter"
 
 # Field classes whose reading ``_value_get`` types (``Image`` is a ``Binary``).
 VALUE_KINDS = frozenset({"Binary", "Reference", "Selection"})
+TEST_CASE = "unittest.case.TestCase"
 
 
 class FieldValueHooks(Hooks):
@@ -74,6 +81,9 @@ class FieldValueHooks(Hooks):
 
     # Where the module checked last reads ``x.id.origin`` (see saved_id).
     _origin_reads: tuple[MypyFile | None, IdOriginReads] = (None, IdOriginReads())
+    # The reads the assertions of the function checked last use (see _asserted), kept
+    # for the function object and its body, as its local values are.
+    _assertions: tuple[FuncItem | None, Block | None, Reads] = (None, None, {})
 
     def get(self, ctx: MethodSigContext) -> FunctionLike:
         """Type reading a field: a relational one gives its comodel's records."""
@@ -121,7 +131,9 @@ class FieldValueHooks(Hooks):
         ``required_values``: a required field (and ``display_name``). Odoo reads
         ``False`` for a required field of a new record or of a form whose value is not set
         yet; code that reads saved records does not see it. Also a field the domain of the
-        search that found the records sets (:mod:`odoo_typing.searched`). A value that
+        search that found the records sets (:mod:`odoo_typing.searched`), and one that a
+        ``unittest`` assertion uses where ``False`` raises (:mod:`odoo_typing.asserted`).
+        A value that
         types a variable whose later values are checked against it keeps the declared
         type (see :meth:`_stored`).
         """
@@ -134,7 +146,11 @@ class FieldValueHooks(Hooks):
         required = self._settings.required_values and (
             name == "display_name" or self._value_required(info, records, ctx.api)
         )
-        if not required and not self._searched(member, info, records, ctx.api):
+        if (
+            not required
+            and not self._searched(member, info, records, ctx.api)
+            and not self._asserted(member, ctx.api)
+        ):
             return signature
         value = get_proper_type(signature.ret_type)
         if not isinstance(value, UnionType):
@@ -388,6 +404,49 @@ class FieldValueHooks(Hooks):
         )
         return proven(function, member.expr, fields) == "truthy"
 
+    def _asserted(self, member: Context, api: CheckerPluginInterface) -> bool:
+        """Whether an assertion of a ``TestCase`` uses the field read where ``False`` fails.
+
+        ``self.assertEqual(picking.name.upper(), "X")``: an empty field raises while the
+        argument is evaluated, which fails the test as the assertion would. And the
+        argument itself, ``self.assertIn("x", view.arch)``, of an assertion ``unittest``
+        defines that returns nothing, where the parameter does not take ``False``: its own
+        code raises or fails on it (:mod:`odoo_typing.asserted`). Not ``assertEqual(x.name,
+        False)`` (it compares), nor ``assertLogs(x.name)`` (it gives a context manager,
+        and ``logging`` takes ``False`` for the root logger), nor a method named so that
+        another class defines.
+        """
+        function = checked_function(api)
+        if not isinstance(member, MemberExpr) or function is None:
+            return False
+        if self._assertions[0] is not function or self._assertions[1] is not function.body:
+            self._assertions = (function, function.body, assertion_reads(function))
+        found = self._assertions[2].get(member)
+        if found is None:
+            return False
+        call, use = found
+        method = call.callee
+        assert isinstance(method, MemberExpr)
+        receiver = get_proper_type(type_checker(api).lookup_type_or_none(method.expr))
+        if isinstance(receiver, TypeVarType):  # ``self: Self``
+            receiver = get_proper_type(receiver.upper_bound)
+        if not isinstance(receiver, Instance) or not receiver.type.has_base(TEST_CASE):
+            return False
+        if use == RAISES:
+            return True
+        defined = receiver.type.get_method(method.name)
+        signature = get_proper_type(defined.type) if defined is not None else None
+        if (
+            defined is None
+            or defined.info.fullname != TEST_CASE
+            or not isinstance(signature, CallableType)
+            or not isinstance(get_proper_type(signature.ret_type), NoneType)
+        ):
+            return False
+        formal = _parameter(signature, call, use)
+        false = LiteralType(value=False, fallback=api.named_generic_type("builtins.bool", []))
+        return formal is not None and not is_subtype(false, formal)
+
     def _value_required(
         self, info: FieldInfo | None, records: Instance, api: CheckerPluginInterface
     ) -> bool:
@@ -529,6 +588,28 @@ class FieldValueHooks(Hooks):
                 return ctx.default_attr_type
             items.append(item)
         return make_simplified_union(items)
+
+
+def _parameter(signature: CallableType, call: CallExpr, index: int) -> Type | None:
+    """The type a method declares for an argument of a call, given by position or by name.
+
+    ``None`` for an argument the method has no parameter for (mypy reports the call). A
+    type variable without values takes any value: its bound. One inside a union is not
+    bounded (no assertion ``TestCase`` declares with one signature has such a parameter).
+    An argument after a ``*x`` argument is taken at its own position, which only its
+    revealed type can show.
+    """
+    name = call.arg_names[index]
+    if name is not None:
+        position = signature.arg_names.index(name) if name in signature.arg_names else None
+    else:
+        position = index + 1 if index + 1 < len(signature.arg_types) else None  # after ``self``
+    if position is None:
+        return None
+    declared = get_proper_type(signature.arg_types[position])
+    if isinstance(declared, TypeVarType) and not declared.values:
+        return declared.upper_bound
+    return declared
 
 
 def _is_false(item: Type) -> bool:

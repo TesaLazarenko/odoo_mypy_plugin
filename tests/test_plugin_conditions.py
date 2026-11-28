@@ -58,7 +58,7 @@ class TestOrder(TransactionCase):
         order = self.env["t.order"].create({})
         self.assertTrue(order.day, "a day")
         order.day.date()
-        self.assertTrue(order.name.upper())
+        self.assertTrue(len(order.name))
 """
 
 
@@ -76,7 +76,7 @@ def test_aliases_of_conditions_and_assert_true_narrow(run_mypy: RunMypy) -> None
     # value is reported once.
     assert [message.split(";")[0] for message in result.messages("t_use/models.py")] == [
         '33: error: Item "None" of "Match[str] | None" has no attribute "groupdict"  [union-attr]',
-        '40: error: Item "bool" of "str | Literal[False]" has no attribute "upper"  [union-attr]',
+        '40: error: Argument 1 to "len" has incompatible type "str | Literal[False]"',
     ]
 
 

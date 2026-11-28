@@ -274,6 +274,22 @@ once it can be.
   through a local that may hold it, `rows = ids`, `rows += [0]`): a field
   of an empty recordset reads `False`.
 
+- **Fields an assertion uses** (`odoo_typing.asserted`). The same hook asks whether the
+  member expression is one that an assertion of the function being checked uses. The
+  module walks the arguments of each call `x.assert...(...)` once per function (kept for
+  the function object and its body, as its local values are: the daemon gives a changed
+  function a new body) and records each member expression with its call and its use:
+  `False` in its place raises (the object of an attribute access, the base of an index, an
+  iterable, an operand of an arithmetic or ordering operator, the right one of `in`), or
+  it is the argument, by its index (also through the right operand of `and` / `or` and
+  the arms of a conditional expression). Lambdas and generator expressions are not
+  entered, and an assertion inside one is skipped. The hook then
+  checks the types, which mypy has by then (it types the callee before the arguments):
+  the receiver is a `unittest.TestCase`; and for the argument itself, the method is one
+  `TestCase` defines, with one signature declared to return `None` (not `assertLogs` /
+  `assertRaises`, which give a context manager or call what they are given, nor the
+  overloaded ordering assertions), whose parameter for that argument (by position or
+  name) does not take `Literal[False]`.
 - **Computed text fields** (`odoo_typing.computed`, `scanner.assigned`). The scan of a
   class keeps, per method and attribute name, the kinds of the values assigned
   (`x.name = v`, `setattr(x, "name", v)`; `x["name"] = v` and `x.update({"name": v})` /

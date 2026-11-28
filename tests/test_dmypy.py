@@ -465,6 +465,36 @@ def test_dmypy_checks_of_variables_survive_edits_of_their_file(
     assert [line for line in edited if "error" in line] == errors
 
 
+ASSERTIONS = """
+from odoo.tests import TransactionCase
+
+class TestThing(TransactionCase):
+    def test_name(self) -> None:
+        thing = self.env["x.thing"].create({})
+        self.assertIn("x", thing.name)
+        self.assertEqual(len(thing.name), 1)
+"""
+
+
+def test_dmypy_reads_of_assertions_follow_edits(daemon: Daemon, tmp_path: Path) -> None:
+    """The reads an assertion uses are found again in the new body of an edited function."""
+    user = tmp_path / "addons/my_mod/user.py"
+    _append(user, ASSERTIONS)
+    first = daemon.check()
+    source = user.read_text()
+    user.write_text(source.replace('self.assertIn("x", thing.name)', "thing.name.upper()"))
+    outside = daemon.check()
+    user.write_text(source.replace("len(thing.name)", "len(thing.name.strip())"))
+    used = daemon.check()
+
+    def codes(lines: list[str]) -> list[str]:
+        return [line.rsplit("  [", 1)[1] for line in lines if "error" in line]
+
+    assert codes(first) == ["arg-type]"]  # ``len(thing.name)``: handed on
+    assert codes(outside) == ["union-attr]", "arg-type]"]
+    assert codes(used) == []
+
+
 HELPER = """
 
 class Helper(models.Model):
