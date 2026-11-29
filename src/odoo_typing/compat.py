@@ -85,6 +85,9 @@ class OdooProfile:
         new_id: Full name of ``NewId`` (the ids of new records: ``record.id`` is
             ``int | NewId``).
         env_getitem: Full name of ``Environment.__getitem__``.
+        registry_getitem: Full name of ``Registry.__getitem__`` (``env.registry["m"]``,
+            ``self.pool["m"]``: the registry class of a model); ``None`` where Odoo leaves
+            it unannotated (17: ``Any``, which the plugin keeps).
         env_records: Full names of ``Environment`` attributes that are records
             (``env.user``), each with its model.
         relational_classes: Full names of ``Many2one``, ``One2many``, ``Many2many``.
@@ -120,6 +123,7 @@ class OdooProfile:
     base_model: str
     new_id: str
     env_getitem: str
+    registry_getitem: str | None
     env_records: Mapping[str, str]
     relational_classes: frozenset[str]
     relational_base: str
@@ -253,6 +257,7 @@ ODOO_18 = OdooProfile(
     base_model="odoo.models.BaseModel",
     new_id="odoo.api.NewId",
     env_getitem="odoo.api.Environment.__getitem__",
+    registry_getitem="odoo.modules.registry.Registry.__getitem__",
     env_records=_env_records("odoo.api.Environment"),
     relational_classes=frozenset(
         {"odoo.fields.Many2one", "odoo.fields.One2many", "odoo.fields.Many2many"}
@@ -305,6 +310,7 @@ ODOO_17 = replace(
     identity_template=None,
     domain_rules=DOMAIN_RULES_17,
     untyped_fields=True,
+    registry_getitem=None,
 )
 
 # Odoo 19: the ORM lives in odoo/orm/*; odoo.fields / odoo.models / odoo.api re-export it.
@@ -318,6 +324,7 @@ ODOO_19 = OdooProfile(
     base_model="odoo.orm.models.BaseModel",
     new_id="odoo.orm.identifiers.NewId",
     env_getitem="odoo.orm.environments.Environment.__getitem__",
+    registry_getitem="odoo.orm.registry.Registry.__getitem__",
     env_records=_env_records("odoo.orm.environments.Environment"),
     relational_classes=frozenset(
         {

@@ -21,10 +21,14 @@ the code proves:
 
 * **An alias of a condition.** A local variable bound to a value whose truth implies
   the truth of names or member expressions (``x and ...``, ``... if x else False``,
-  ``(x and ...) or []``, ``bool(x)``) gets them added where an ``if``, ``elif``,
-  ``while`` or ``assert`` tests it, as an operand of ``and`` / ``or`` / ``not`` or
-  alone: ``if cron_enabled:`` becomes ``if cron_enabled and cron:``. The two are true
-  together, so the code means the same, and mypy narrows ``cron``. The binding is the
+  ``(x and ...) or []``, ``bool(x)``), or of ``isinstance(x, C)`` with ``C`` a name, an
+  attribute or a subscript of one by a string (``self.env.registry["portal.mixin"]``),
+  gets them added where an ``if``, ``elif``, ``while`` or ``assert`` tests it, as an
+  operand of ``and`` / ``or`` / ``not`` or alone: ``if cron_enabled:`` becomes ``if
+  cron_enabled and cron:``, ``if not portal_enabled:`` becomes ``if not (portal_enabled
+  and isinstance(self, self.env.registry["portal.mixin"])):``. The two are true
+  together, so the code means the same, and mypy narrows ``cron`` (``self``); what
+  ``C`` reads must still hold too. The binding is the
   alias's last one before the test, and it must still hold there: no binding of the
   alias or of a name it implies (``x = ...``, ``x.attr = ...``, ``x += ...``, a ``for``
   or ``with`` target) may run between the two. A binding may when it is after the
@@ -72,6 +76,7 @@ from mypy.nodes import (
     ForStmt,
     FuncItem,
     IfStmt,
+    IndexExpr,
     IntExpr,
     ListExpr,
     MemberExpr,
@@ -221,18 +226,29 @@ class _Function:
         return [item for item in _implied(value, 0) if self._holds(item, alias, between)]
 
     def _holds(self, item: Expression, alias: Var, between: Callable[[int], bool]) -> bool:
-        """Whether no binding of a name an alias implies may run between the two."""
+        """Whether no binding of a name an alias implies may run between the two.
+
+        For ``isinstance(x, C)`` (:func:`_is_isinstance_call`), that of ``x`` and of what
+        ``C`` reads. Only ``C`` may start at a name that is no variable (a class, a module:
+        what :func:`_implied` gives is :func:`_plain`); its attributes still count
+        (``Kinds.round = Other``).
+        """
+        if isinstance(item, CallExpr):
+            named = item.args[1]
+            named = named.base if isinstance(named, IndexExpr) else named
+            return self._holds(item.args[0], alias, between) and self._holds(named, alias, between)
         keys: list[tuple[str, ...]] = []
         root = item
         while isinstance(root, MemberExpr):
             keys.append(_member_key(root))
             root = root.expr
-        if not isinstance(root, NameExpr) or not isinstance(root.node, Var):
+        if not isinstance(root, NameExpr):
             return False
-        if root.node in self.excluded or root.node is alias:
-            return False
-        places = [place for place, _ in self.names.get(root.node, [])]
-        places += [place for key in keys for place in self.members.get(key, [])]
+        places = [place for key in keys for place in self.members.get(key, [])]
+        if isinstance(root.node, Var):
+            if root.node in self.excluded or root.node is alias:
+                return False
+            places += [place for place, _ in self.names.get(root.node, [])]
         return not any(map(between, places))
 
     def _precedes(self, first: int, second: int) -> bool:
@@ -270,6 +286,8 @@ def _implied(value: Expression, depth: int) -> Iterator[Expression]:
         yield from _implied(value.if_expr, depth + 1)
     elif _is_bool_call(value):
         yield from _implied(value.args[0], depth + 1)
+    elif _is_isinstance_call(value):
+        yield value
 
 
 def _is_bool_call(value: Expression) -> TypeGuard[CallExpr]:
@@ -283,6 +301,31 @@ def _is_bool_call(value: Expression) -> TypeGuard[CallExpr]:
         and value.callee.fullname == "builtins.bool"
         and value.arg_kinds == [ARG_POS]
     )
+
+
+def _is_isinstance_call(value: Expression) -> TypeGuard[CallExpr]:
+    """``isinstance(x, C)`` of a name or member expression ``x``, which the call narrows.
+
+    ``C`` is a class named by a name or member expression (``str``, ``models.Model``),
+    or a subscript of one by a string literal (``self.env.registry["portal.mixin"]``):
+    an expression that gives the same class again where nothing it reads is bound
+    again in between, so the test can read it a second time. Whether ``x`` and ``C``
+    still hold where the alias is tested is :meth:`_Function._holds`'s.
+    """
+    if not (
+        isinstance(value, CallExpr)
+        and isinstance(value.callee, NameExpr)
+        and value.callee.fullname == "builtins.isinstance"
+        and value.arg_kinds == [ARG_POS, ARG_POS]
+        and _plain(value.args[0])  # not ``isinstance(f(), C)``: nothing to narrow
+    ):
+        return False
+    classes = value.args[1]
+    if isinstance(classes, IndexExpr) and isinstance(classes.index, StrExpr):
+        classes = classes.base
+    while isinstance(classes, MemberExpr):
+        classes = classes.expr
+    return isinstance(classes, NameExpr)
 
 
 def _unwrapped(test: Expression) -> Expression:
@@ -329,7 +372,22 @@ def _falsy(value: Expression) -> bool:
 
 
 def _copy(expression: Expression) -> Expression:
-    """A fresh node for a name or member expression, bound as the original is."""
+    """A fresh node for a name or member expression, bound as the original is.
+
+    Also for ``isinstance(x, C)`` (:func:`_is_isinstance_call`).
+    """
+    if isinstance(expression, CallExpr):
+        call = CallExpr(
+            _copy(expression.callee),
+            [_copy(argument) for argument in expression.args],
+            list(expression.arg_kinds),
+            list(expression.arg_names),
+        )
+        return _located(call, expression)
+    if isinstance(expression, IndexExpr):
+        assert isinstance(expression.index, StrExpr)
+        key = _located(StrExpr(expression.index.value), expression.index)
+        return _located(IndexExpr(_copy(expression.base), key), expression)
     if isinstance(expression, NameExpr):
         name = NameExpr(expression.name)
         name.node = expression.node

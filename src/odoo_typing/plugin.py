@@ -970,6 +970,8 @@ class OdooPlugin(Plugin):
             return self._mixed.iterate
         if fullname == profile.env_getitem:
             return self._env_records
+        if fullname == profile.registry_getitem:
+            return self._env.registry_class
         if fullname == f"{profile.environment}.ref":
             return self._env.ref
         name = fullname.rpartition(".")[2]

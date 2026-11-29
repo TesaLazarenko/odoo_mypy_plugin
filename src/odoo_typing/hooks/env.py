@@ -217,6 +217,34 @@ class EnvHooks(Hooks):
             return AnyType(TypeOfAny.special_form)
         return self._models.env_model(model, addon_name, ctx.api) or ctx.default_return_type
 
+    def registry_class(self, ctx: MethodContext) -> Type:
+        """``env.registry["model.name"]``, ``self.pool["model.name"]``: the model's registry class.
+
+        ``Registry.__getitem__`` returns ``self.models[name]``, the class ``_build_model``
+        made for the model, whose bases are the classes of every model it inherits
+        (``_inherit``): records are an instance of it exactly when their model is that
+        model or inherits it, so ``isinstance(self, self.env.registry["portal.mixin"])``
+        makes ``self`` records of ``portal.mixin`` as well. Odoo declares
+        ``type[BaseModel]`` (Odoo 17: nothing), which narrows nothing. The class is that
+        of the model's records as the addon sees them (``env["model.name"]``), for a
+        model name known here; for any other name the declared type stays (no error:
+        an unknown name raises ``KeyError`` as with ``env``, but code reads the
+        registry for models that may be missing, ``if name in registry:``). On a line
+        that runs with an addon outside the dependencies that extends the model, ``Any``,
+        as ``env["model.name"]`` is there.
+        """
+        model = _model_name_argument(ctx)
+        addon_name = self.registry.addon_name_for_path(ctx.api.path)
+        if model is None or addon_name is None:
+            return ctx.default_return_type
+        if self._models.extended_outside(model, addon_name, ctx.api, ctx.context.line):
+            return AnyType(TypeOfAny.special_form)
+        # ``None`` for a name no model of the view has, ``Any`` for classes not loaded.
+        records = get_proper_type(self._models.env_model(model, addon_name, ctx.api))
+        if not isinstance(records, Instance):
+            return ctx.default_return_type
+        return TypeType.make_normalized(records)
+
     def _records_of_name(self, ctx: MethodContext) -> Type | None:
         """``env[records._name]``: the type of ``records``, when they are records of a model.
 

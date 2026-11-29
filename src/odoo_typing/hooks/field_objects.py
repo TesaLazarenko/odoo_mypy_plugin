@@ -4,7 +4,17 @@ from __future__ import annotations
 
 from mypy.nodes import Expression, IndexExpr, MemberExpr, NameExpr, StrExpr, TypeInfo, Var
 from mypy.plugin import AttributeContext, CheckerPluginInterface
-from mypy.types import Instance, NoneType, Type, UnionType, get_proper_type
+from mypy.types import (
+    AnyType,
+    FunctionLike,
+    Instance,
+    NoneType,
+    Type,
+    TypeOfAny,
+    TypeType,
+    UnionType,
+    get_proper_type,
+)
 
 # isort: split
 # After mypy.types: these modules import each other at import time.
@@ -56,9 +66,14 @@ class FieldObjectHooks(Hooks):
         ):
             return default
         info = self._field_read(member.expr, ctx.api)
-        kind = literal_argument(info, member.name) if info is not None else None
-        if kind is None or member.name in self._rewritten(holder.type, ctx.api):
+        if info is None:
             return default
+        kind = literal_argument(info, member.name)
+        if kind is None or member.name in self._rewritten(holder.type, ctx.api):
+            # Odoo 18 declares ``compute = None``, ``default = None``... with no annotation:
+            # defaults that other arguments (``related``) or the field's setup replace.
+            # ``None`` would make ``if field.compute:`` never true.
+            return AnyType(TypeOfAny.special_form) if isinstance(declared, NoneType) else default
         literal = type_checker(ctx.api).named_type(f"{BUILTINS}.{kind}")
         if isinstance(declared, NoneType):
             return literal  # ``size = None`` without an annotation (Odoo 17-19)
@@ -80,24 +95,38 @@ class FieldObjectHooks(Hooks):
         return frozenset(names)
 
     def _field_read(self, node: Expression, api: CheckerPluginInterface) -> FieldInfo | None:
-        """The field of ``records._fields["name"]``, also of a local bound to it once."""
+        """The field of ``records._fields["name"]``, also of a local bound to it once.
+
+        Also a field read off a model class (``type(partner).company_type``,
+        ``self.pool["res.partner"].company_type``, ``Partner.company_type``):
+        ``Field.__get__`` gives the field itself for no record.
+        """
         if isinstance(node, NameExpr) and isinstance(node.node, Var):
             function = checked_function(api)
             bindings = function_bindings(function).names.get(node.node, []) if function else []
             if len(bindings) != 1 or bindings[0][1] is None:
                 return None
             node = bindings[0][1]
-        if not isinstance(node, IndexExpr) or not isinstance(node.index, StrExpr):
+        checker = type_checker(api)
+        if isinstance(node, MemberExpr):
+            owner = get_proper_type(checker.lookup_type_or_none(node.expr))
+            if isinstance(owner, FunctionLike) and owner.is_type_obj():  # ``Partner.name``
+                owner = TypeType.make_normalized(owner.items[0].ret_type)
+            if not isinstance(owner, TypeType):
+                return None
+            records, name = receiver_type(owner.item), node.name
+        elif isinstance(node, IndexExpr) and isinstance(node.index, StrExpr):
+            base = node.base
+            if not isinstance(base, MemberExpr) or base.name != FIELDS:
+                return None
+            records, name = receiver_type(checker.lookup_type_or_none(base.expr)), node.index.value
+        else:
             return None
-        base = node.base
-        if not isinstance(base, MemberExpr) or base.name != FIELDS:
-            return None
-        records = receiver_type(type_checker(api).lookup_type_or_none(base.expr))
         model = self._models.model_of(records.type) if isinstance(records, Instance) else None
         reader = self.registry.addon_name_for_path(api.path)
         if model is None or reader is None:
             return None
-        return self._fields_of(reader, api)(model).get(node.index.value)
+        return self._fields_of(reader, api)(model).get(name)
 
 
 def _is_none(typ: Type) -> bool:

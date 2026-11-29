@@ -334,6 +334,30 @@ test then fails (`docs/checks.md`). These shapes are not reported though nothing
 
 None of them is in the benchmarked addons of Odoo 18; the test of the rule pins each one.
 
+### Records that `isinstance` narrows to two models are not checked as records of either
+
+`isinstance(note, self.env.registry["t.mixin"])` with records of a model that does not
+inherit `t.mixin` makes them mypy's intersection of the two classes
+(`<subclass of "Note" and "Mixin">`): fields and methods of both read as declared, but
+`write`, `create`, domains and field paths of them are not checked, as for records of
+no known model. Their model is one that inherits both, whose fields the plugin would
+have to join from the two. In the benchmarked addons of Odoo 18 no such branch writes
+or searches the narrowed records; the test of the rule pins the case.
+
+### A field read off a class named in the code is typed from the merged definitions
+
+`Partner.name` (the class by its name, as `import`ed) is the field object, and its
+attributes come from the definitions of the field as the reading addon sees them, as for
+`type(partner).name` or `self.pool["res.partner"].name`. At run time the field object of a
+definition class holds only what that class passes: in Odoo 18 a field of a class that is
+neither the model's registry class nor a direct `fields.X(...)` of it is not set up
+(`odoo/fields.py:392-404`), so a `related` field there has `related = None`, and a literal
+that only another addon's definition passes is not on it. So `if Mixin.named.related is
+None:` is taken as never true. A field that only another addon's class defines reads too
+(the class has the merged MRO, as for records), where Python raises `AttributeError`. In
+Odoo 17-20 no code reads a field off a definition class by its name this way (an AST scan
+of the sources, 2026-11-29).
+
 ### The other side of a model guard on its own line
 
 `env["sale.order"] if "sale.order" in self.env else self.env.ref("sale.x")`, or
@@ -380,7 +404,10 @@ Groups of errors that only the plugin reports and that have no entry above and n
 yet. They are work to do:
 
 - a field read under `isinstance(self.env[self._name],
-  self.env.registry["mail.activity.mixin"])` (`mail/models/mail_thread.py:4783`);
+  self.env.registry["mail.activity.mixin"])` (`mail/models/mail_thread.py:4783`): mypy
+  narrows names and attributes, not `self.env[self._name]`, and the records read after
+  it are another variable (`thread`), so it is narrowing of `self` that would carry
+  over;
 - tuples and lists that grow by a value of another shape (`domain += (...)`:
   `mrp/models/stock_rule.py:148`, `stock/models/stock_move.py:1370`);
 - the errors of the empty-field group that sit under a guard Odoo wrote and that a rule

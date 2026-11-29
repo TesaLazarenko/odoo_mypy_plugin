@@ -53,6 +53,20 @@ plugin:
   `False` only for a model with no `_rec_name`, and makes `name` the `_rec_name` of a
   model that has the field (not through `super()`: see
   [not implemented](not-implemented.md)).
+- **`self.env.registry["portal.mixin"]`, `self.pool["mail.thread"]`** (Odoo 18+) are
+  the class of the model's records as the addon sees them, not `type[BaseModel]`: Odoo
+  builds the registry class of each model with the classes of the models it inherits
+  as bases, so records are an instance of it exactly when their model inherits that
+  one. `isinstance(self, self.env.registry["portal.mixin"])` makes `self` records of
+  `portal.mixin` as well (`self._portal_ensure_token()`), also through a variable bound
+  to it (`portal_enabled = isinstance(...)`, then `if not portal_enabled: return`). A
+  name no model of the addon's view has keeps `type[BaseModel]` and is not reported
+  (code reads the registry for models that may be missing); on a line that runs with an
+  addon outside the dependencies that extends the model it is `Any`, as `env["..."]` is. A field read off the class
+  (`self.pool["account.tax"].name.translate`, also `Partner.name`) is the field object,
+  as `Field.__get__` returns it for no record. Odoo 17 leaves `Registry.__getitem__`
+  unannotated: `self.registry["m"]` of a test case stays `Any` there, and records declare
+  no `pool`.
 - **Methods added to `base`** (`self._phone_format(...)` from `phone_validation`) exist
   on every model of an addon that depends on the adding addon.
 - **`_inherits` and `delegate=True`**: `line.product_id.uom_id` (through `_inherits` of
@@ -990,7 +1004,12 @@ With real recordset types, some plain mypy codes appear more often:
   after it, as `assert value` does. A test of `bool(x)` narrows `x` as a test of `x`
   does: `self.assertTrue(bool(attachment), msg)`, then `attachment[1]`; and `if
   bool(self.method):` is reported as `if self.method:` is (`truthy-function`: a function
-  is always true). Not `bool(*values)`, the truth of the first value.
+  is always true). Not `bool(*values)`, the truth of the first value. A variable bound
+  to `isinstance(x, C)` narrows `x` where a test reads it (`is_str = isinstance(value,
+  str)`, then `if is_str:`), when `x` is a name or an attribute, `C` is a name, an
+  attribute or a subscript of one by a string (`self.pool["mail.thread"]`), and nothing
+  either reads is bound again in between (also `Kinds.round = Other`); not
+  `isinstance(x, type(other))` nor `isinstance(f(), C)`.
 - A **variable that the function binds more than once** (`products = []` then
   records, `proposal = lead.company_id` then `proposal = False`, `total = 0` then
   `total += line.balance`, one loop variable over two models, a wizard then the invoice
@@ -1139,10 +1158,18 @@ With real recordset types, some plain mypy codes appear more often:
   `str`, an `int` or a `float`; a constant of the module counts) in the definitions of
   the field as the reading addon sees them: a later definition that passes it again
   (`groups=False`) replaces it. The field is named by a literal, also through a local
-  variable bound to it once (`field = records._fields["code"]`). Arguments that Odoo's
+  variable bound to it once (`field = records._fields["code"]`), or read off the model's
+  class (`type(partner).company_type.compute`, `self.pool["res.partner"].company_type`:
+  `Field.__get__` gives the field for no record, also `Partner.company_type`). An
+  attribute Odoo 18 declares `= None` without an annotation that the definitions do not
+  pass as a literal (`compute` of a `related` field, which its setup sets; `default`,
+  which the setup rewrites) is `Any` on such a field object: `None` would make `if
+  field.compute:` never true for mypy and hide what follows. Arguments that Odoo's
   setup of the field rewrites (`ondelete`, `depends`, `group_operator`) keep the declared
   type. In Odoo 17 the field classes annotate no attribute, and in Odoo 18 `size` is not
-  declared on `Field`: these read `Any` there, as before.
+  declared on `Field`: on `records._fields["x"]` these read `Any` there, as before; a
+  field object read off the class has the attributes of its definition there too
+  (on Odoo 17 `type(model).code.size` is `int` for `fields.Char(size=5)`).
 
 ## Not yet supported
 

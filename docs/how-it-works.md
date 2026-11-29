@@ -197,6 +197,12 @@ once it can be.
   between them (`RECS = env["x"]` in one, `from .a import RECS` in the other) keep one
   type.
 
+- **`Registry.__getitem__`** (Odoo 18+): `env.registry["x"]` and `self.pool["x"]` are
+  `type[...]` of what `env["x"]` is, for a model the addon's view has; any other name
+  keeps Odoo's `type[BaseModel]`. mypy's own `isinstance` then narrows records to the
+  model, to an ad hoc intersection with the class they had where neither inherits the
+  other.
+
 - **`Many2one` / `One2many` / `Many2many(...)`** declare the field with the class that
   defines the comodel (the same class in every addon, so redeclaring a field elsewhere
   is compatible). **`__get__`** and an attribute hook resolve the comodel again when the

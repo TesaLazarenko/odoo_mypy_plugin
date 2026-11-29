@@ -25,6 +25,14 @@ License: LGPL-3.0-or-later. Copyright (C) 2026 Taras Shabaranskyi.
   also through a local that may hold it, `rows = ids` then `rows += [0]`): of
   none, Odoo reads `False`. A fact from before a loop does not hold in it when the loop
   binds the name again.
+- `self.env.registry["portal.mixin"]` and `self.pool["mail.thread"]` (Odoo 18+) are the
+  class of the model's records, not `type[BaseModel]`, so `isinstance(self,
+  self.env.registry["portal.mixin"])` makes `self` records of `portal.mixin` too (its
+  methods and fields), also through a variable bound to it (`portal_enabled =
+  isinstance(...)`, then `if not portal_enabled: return`); a variable bound to
+  `isinstance(value, str)` narrows `value` the same way. A field read off a model class
+  (`self.pool["account.tax"].name.translate`) is the field object, as Odoo's
+  `Field.__get__` returns it for no record.
 - A field that an assertion of a test uses where an empty one fails the test reads as
   set: `self.assertEqual(picking.name.replace("/", ""), "WH")`, `self.assertTrue("x" in
   view.key)`, `self.assertIn("<div>", view.arch)`, `self.assertRegex(activity.note, ...)`.

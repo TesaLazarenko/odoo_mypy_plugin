@@ -101,6 +101,13 @@ class FieldValueHooks(Hooks):
             return signature.copy_modified(
                 arg_types=[anything] * len(signature.arg_types), ret_type=anything
             )
+        records = holder
+        if isinstance(records, NoneType) and descriptor.type.has_base(self._profile.field_base):
+            # ``Model.field``, ``self.pool["m"].name``: the field, as ``Field.__get__``
+            # returns it for no record (Odoo declares ``record: BaseModel``, not None);
+            # not other descriptors read off a class (``Domain.FALSE``, a staticmethod).
+            arg_types = [records, *signature.arg_types[1:]] if signature.arg_types else []
+            return signature.copy_modified(arg_types=arg_types, ret_type=descriptor)
         mro = descriptor.type.mro
         relational = self._profile.relational_base
         base = next((item for item in mro if item.fullname == relational), None)
@@ -108,11 +115,6 @@ class FieldValueHooks(Hooks):
             found = self._value_get(descriptor, signature, ctx)
             found = self._required_value(found, ctx)
             return self._expected_keys(found, ctx)
-        records = record_type(ctx)
-        if isinstance(records, NoneType):
-            # Model.field: the field (Odoo 19 declares ``records: BaseModel``, not None).
-            arg_types = [records, *signature.arg_types[1:]] if signature.arg_types else []
-            return signature.copy_modified(arg_types=arg_types, ret_type=descriptor)
         args = map_instance_to_supertype(descriptor, base).args
         comodel = get_proper_type(args[0]) if args else None  # Odoo 19: not generic
         if not isinstance(comodel, Instance) and self._profile.untyped_fields:
