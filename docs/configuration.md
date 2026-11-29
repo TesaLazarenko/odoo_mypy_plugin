@@ -208,7 +208,7 @@ clears an editable field) is not seen, as with a required field.
 **`rebound_variables`** (on by default) gives a local variable without an annotation
 that its function binds more than once (`products = []` then records,
 `proposal = company` then `proposal = False`, `total = 0` then `total += line.amount`,
-one loop variable over two models) the type of each value where it is bound; where
+one loop variable over two models, `(country := ...)` then `country = False`) the type of each value where it is bound; where
 branches that gave it values of different types meet it is `Any`. A variable that a
 binding may give `False` keeps it as `Literal[False]`, so `if partner:` leaves the
 records. mypy itself takes a variable's type from its first value and reports every

@@ -245,7 +245,9 @@ once it can be.
   name or a literal (`last = False`, then `last = line`). The first lookup of a hook
   while mypy checks a module of an addon (`checker_state.type_checker`; for a model,
   its first field) declares the local variables without an annotation that a function
-  binds more than once `Any`, and makes their first binding a plain assignment
+  binds more than once (`(x := v)` too, in a comprehension of it as well; one in a lambda
+  binds the lambda's own variable, and a function defined in it is its own) `Any`, and
+  makes their first binding a plain assignment
   (`NameExpr.is_inferred_def`): `ConditionalTypeBinder.assign_type` then narrows an
   inferred `Any` variable to the type of each value, and joins differing values to
   `Any`. A variable that may be given `False` is declared `Any | Literal[False]`: the

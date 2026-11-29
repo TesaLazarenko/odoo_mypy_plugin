@@ -172,6 +172,17 @@ where the left operand is typed the cast is redundant, which mypy reports under
 `warn_redundant_casts`. `max(..., default=False)` is a call, and there the plugin keeps
 the literal.
 
+### `(x := v)` where `v` may be `False` leaves `Literal[True]`
+
+`if (first := next((t for t in self if t.name), False)): first.name` reports `Item
+"bool" of "Thing | Literal[True]"`. mypy types the value of `:=` before the assignment
+and with no context (`ExpressionChecker.visit_assignment_expr`), so the `False` is
+`bool` whatever the variable is declared, and the test narrows that type. The plugin
+counts the walrus as a binding (`rebound_variables`) but not its value, which would
+declare the variable `Any | Literal[False]` and keep the `Literal[True]` where branches
+meet. Odoo 17-20 have 2 to 7 such walruses each (`.get(k, False)` of a dict or context
+most of them, `sale_project/models/sale_order_line.py` with `next(..., False)`).
+
 ## Errors not reported
 
 ### A field redefined across an import cycle, over one an earlier class declares
@@ -397,6 +408,46 @@ field and extend any model: fields are not reported and models are `Any` there, 
 under a guard of an Odoo Enterprise addon (`account_iso20022`,
 `point_of_sale/models/account_payment.py:32`, Odoo 18). In Odoo 17, 18, 19 and 20 no
 code guards an id of those modules (a grep of the sources, 2026-11-25).
+
+### A field object rebound by `:=` keeps the field of its `=`
+
+`field = records._fields["code"]`, then `if (field := records._fields["name"]):
+field.size`: the attributes of `field` come from the definitions of `code`, the field of
+the one `=` that binds it (`hooks/field_objects.py`, `function_bindings`), not from those
+of `name`. Where `code` passes `size=5` and `name` passes none, `field.size` is `int`, and
+a use of it as `int` is not reported although it may be `None`. Taking a local the walrus
+rebinds as unresolved would give the declared type, which for Odoo 18's bare `compute =
+None` makes `if field.compute:` never true. In Odoo 17, 18, 19 and 20 no local bound to a
+field object is rebound by a walrus (an AST scan of the sources, 2026-11-29).
+
+### A variable a part of an expression binds with `:=` is `Any` after that expression
+
+`[p for thing in self if (p := thing.partner_id)]`, `if a and (partner := ...)` or
+`(x := v) if c else w`, in a function that binds the variable again: the walrus gives
+the variable its value's type only in the body of the `if` or `while` whose test
+narrows it. Right after the expression, and in a branch the test does not narrow, the
+variable is as declared, `Any` (or `Any | Literal[False]`, where an attribute read is
+`union-attr` on `bool`), so a field or attribute misread there is not reported; after
+the `if` it is as where branches meet. mypy checks a comprehension, an operand of
+`and`/`or` after the first and the arms of a conditional expression in a frame that may
+not run (`binder.frame_context(can_skip=True, fall_through=0)`) and drops what it binds
+there, as after an `if` with no `else` that binds it with `=`; the `if` and `while` that
+test the expression narrow by its type map.
+A variable that a function binds only by that walrus is not declared and keeps the
+type mypy infers. In Odoo 17, 18, 19 and 20 no read of such a variable loses an error:
+it is bound again before the read, read where the test narrows it, read where its type
+is not checked (a dict value), or every branch that reaches the read gives one type (an
+AST scan of the sources and of the owner's projects, 2026-11-29).
+
+### `(x := 0)` then `x += v`, and a `:=` in a nested function's default
+
+`x += v` counts as a binding after `x = 0` (a number of another type may follow), not
+after `(x := 0)`: the plugin takes the walrus as a binding with no value, as mypy types
+that value with no context. So `while (total := 0) < limit: total += line.balance` is
+the `assignment` error mypy reports for `float` into `int`. A walrus in the default of
+a function defined in another (`def inner(x=(y := v)):`) binds a variable of the
+outer one, but neither function counts it. Odoo 17, 18, 19 and 20 have neither (an AST
+scan of the sources, 2026-11-29).
 
 ## Not gone through yet
 

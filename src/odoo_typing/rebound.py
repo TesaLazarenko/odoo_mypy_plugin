@@ -18,17 +18,21 @@ such code was silent; with records and field values typed, every later value of
 another type is an error, though the code is right: Python variables take any value.
 
 Before mypy checks a module of an addon, every local variable without an annotation
-that its function binds more than once (``=``, the target of a ``for``, a ``with`` or an
-unpacking, and ``x += v`` after an int literal: a list changes in place) is declared
-``Any``, and its first binding stops being a definition. mypy narrows an inferred
-variable declared ``Any`` to the type of each value assigned to it
+that its function binds more than once (``=``, ``(x := v)``, the target of a ``for``, a
+``with`` or an unpacking, and ``x += v`` after an int literal, not after ``(x := 0)``: a
+list changes in place) is declared ``Any``, and its first binding stops being a
+definition. mypy narrows an inferred variable declared ``Any`` to the type of each
+value assigned to it
 (``ConditionalTypeBinder.assign_type``), so:
 
 * after each binding the variable has the type of that value: reads, calls and field
   checks see the records, ``False`` or numbers it holds there;
 * no binding is an error for its type, and ``x = []`` needs no annotation;
 * where branches that gave the variable values of different types meet (after an
-  ``if``, at the head of a loop), it is ``Any``; values of one type keep it.
+  ``if``, at the head of a loop), it is ``Any``; values of one type keep it. So too
+  after a part of an expression that may not run and binds it with ``:=`` (a
+  comprehension, an operand of ``and``/``or`` after the first, an arm of ``a if c else
+  b``): mypy checks those in a frame it drops, outside the ``if``/``while`` they test.
 
 Odoo code marks "no record" with ``False``: ``partner = line.partner_id if line else
 False``, ``so_line = lines and lines[-1] or False``, ``next((m for m in members if ...),
@@ -197,12 +201,20 @@ def rebound_names(function: FuncItem) -> dict[Var, list[Binding]]:
     Those bound more than once, those a binding may give ``False`` and those bound to
     a display of displays or to a value with an empty display inside
     (:func:`_structured`). Each binding is
-    the name bound and the value (``None`` when not known: a ``for`` target...).
-    Bindings of nested functions and classes are their own; a variable that is also an
+    the name bound and the value (``None`` when not known: a ``for`` target...), in
+    source order, then the ``(x := v)`` (in a comprehension too: PEP 572), with no
+    value.
+    Bindings of nested functions and classes are their own (a ``:=`` in the default of a
+    nested function counts for neither); a variable that is also an
     ``except`` name or a ``case`` capture is left out (mypy binds those itself).
     """
     collector = _Bindings()
     collector.block(function.body)
+    for walrus in _own_walruses(function):
+        # A binding with no value: mypy types the value of ``:=`` with no context
+        # (``visit_assignment_expr``), so a ``False`` in it is ``bool`` whatever the
+        # declared type; ``Any | Literal[False]`` would keep ``Literal[True]``.
+        collector.target(walrus.target)
     collector.numbers()
     return {
         variable: bindings
@@ -216,6 +228,26 @@ def rebound_names(function: FuncItem) -> dict[Var, list[Binding]]:
             or (variable in collector.given_dicts and _is_empty_binding(bindings))
         )
     }
+
+
+def _own_walruses(function: FuncItem) -> list[AssignmentExpr]:
+    """The ``(x := v)`` of a function, in its comprehensions and lambdas too.
+
+    Not those of a function or class defined in it, which :meth:`ReboundVariables.prepare`
+    goes through on its own: a ``:=`` binds a local of the function it is in (PEP 572),
+    keyed by its own ``Var``, so each is counted once.
+    """
+    inner = {
+        id(node)
+        for nested in _functions(_nested(function.body))
+        for node in get_subexpressions(nested)
+        if isinstance(node, AssignmentExpr)
+    }
+    return [
+        node
+        for node in get_subexpressions(function)
+        if isinstance(node, AssignmentExpr) and id(node) not in inner
+    ]
 
 
 def walrus_targets(function: FuncItem) -> list[NameExpr]:

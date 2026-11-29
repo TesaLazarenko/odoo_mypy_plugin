@@ -188,8 +188,10 @@ License: LGPL-3.0-or-later. Copyright (C) 2026 Taras Shabaranskyi.
 - A local variable that its function binds more than once has the type of each value
   where it is bound (`rebound_variables`, on by default): `products = []` then records,
   `proposal = company` then `proposal = False`, `total = 0` then `total += line.amount`,
-  one loop variable over two models were `assignment` errors and then unknown
-  attributes, since mypy takes a variable's type from its first value. Where branches
+  one loop variable over two models, `(partner := ...)` then `partner = False`, were
+  `assignment` errors and then unknown attributes, since mypy takes a variable's type
+  from its first value. A walrus binds the variable too, in a comprehension as well
+  (`[p for t in self if (p := t.partner_id)]` binds `p` of the function). Where branches
   that gave it values of different types meet it is `Any`. A variable that may be
   given `False` keeps it as `Literal[False]`, so `if partner:` leaves the records
   rather than `Literal[True]`.

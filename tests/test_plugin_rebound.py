@@ -211,3 +211,93 @@ def test_a_list_given_dict_displays_is_not_typed_from_the_first(run_mypy: RunMyp
         '15: error: Odoo model "t.thing" has no field "nmae"',
         '19: note: Revealed type is "list[str | Literal[False]]"',
     ], messages
+
+
+WALRUS = """
+from odoo import fields, models
+
+class Thing(models.Model):
+    _name = "t.thing"
+
+    name = fields.Char()
+    amount = fields.Float()
+    partner_id = fields.Many2one("res.partner")
+
+    def then_false(self) -> None:
+        if (partner := self.partner_id) and partner.name:
+            partner.name
+        else:
+            partner = False
+        reveal_type(partner)
+
+    def twice(self) -> None:
+        if (found := self.partner_id):
+            found.name
+        if (found := self.search([])):
+            found.amount
+            found.missing
+
+    def assigned_first(self) -> None:
+        things = self.search([])
+        if (things := self.partner_id):
+            reveal_type(things)
+
+    def comprehension(self) -> None:
+        partners = [p for thing in self if (p := thing.partner_id)]
+        reveal_type(p)
+        p = False
+        reveal_type(p)
+
+    def then_list(self) -> None:
+        if (rows := self.search([])):
+            rows.name
+        rows = []
+        rows.append(1)
+
+    def nested(self) -> None:
+        def inner() -> None:
+            if (found := self.partner_id):
+                found.name
+            if (found := self.search([])):
+                found.amount
+            found = False
+            reveal_type(found)
+        found = 0
+
+    def false_value(self) -> None:
+        if self.name:
+            partner = self.partner_id
+        elif not (partner := self.partner_id.parent_id or False):
+            return
+        reveal_type(partner)
+
+    def default_false(self) -> None:
+        if (first := next((thing for thing in self if thing.name), False)):
+            first.name
+
+    def right_operand(self) -> None:
+        if (code := self.name) and (partner := self.partner_id):
+            partner.name
+        else:
+            partner = False
+        reveal_type(partner)
+"""
+
+
+def test_a_walrus_binds_the_variable_too(run_mypy: RunMypy, names: OdooNames) -> None:
+    result = run_mypy({"my_mod": {"models.py": WALRUS}})
+
+    assert result.messages("models.py") == [
+        f'16: note: Revealed type is "{names.partner} | Literal[False]"',
+        '23: error: "Thing" has no attribute "missing"  [attr-defined]',
+        f'28: note: Revealed type is "{names.partner}"',
+        # mypy checks a comprehension in a frame it drops: ``p`` is as declared after it.
+        '32: note: Revealed type is "Any | Literal[False]"',
+        '32: error: Name "p" is used before definition  [used-before-def]',  # no thing: no ``p``
+        '34: note: Revealed type is "Literal[False]"',  # ``:=`` in a comprehension binds ``p``
+        '49: note: Revealed type is "Literal[False]"',  # ``inner``'s own ``found``
+        # mypy types the value of ``:=`` with no context: a ``False`` in it is ``bool``.
+        '57: note: Revealed type is "Any"',
+        '61: error: Item "bool" of "Thing | Literal[True]" has no attribute "name"  [union-attr]',
+        f'68: note: Revealed type is "{names.partner} | Literal[False]"',  # right of ``and``
+    ]

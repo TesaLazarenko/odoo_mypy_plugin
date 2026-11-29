@@ -1013,12 +1013,15 @@ With real recordset types, some plain mypy codes appear more often:
 - A **variable that the function binds more than once** (`products = []` then
   records, `proposal = lead.company_id` then `proposal = False`, `total = 0` then
   `total += line.balance`, one loop variable over two models, a wizard then the invoice
-  it made) takes the type of each value where it is bound (`rebound_variables`, on by
+  it made, `if (country := ...)` then `country = False`; a `:=` in a comprehension
+  binds the function's variable) takes the type of each value where it is bound (`rebound_variables`, on by
   default): mypy takes a variable's type from its first value, and every later value
   of another type was an `assignment` error, then an `attr-defined` one. After each
   binding the variable has that value's type, so reads, calls and field checks see the
   records, `False` or numbers it holds; where branches that gave it values of different
-  types meet (after an `if`, at the head of a loop) it is `Any`. `x = None` stays a
+  types meet (after an `if`, at the head of a loop; after a comprehension, an operand of
+  `and`/`or` after the first or an arm of `a if c else b` that binds it with `:=`,
+  outside the `if` it tests) it is `Any`. `x = None` stays a
   placeholder that a later value replaces, as mypy takes it: after a loop that may not
   run (`x = None`, then `x = job` in a `while`) the variable is `Any`, where mypy said
   `X | None` (`rebound_variables = false` keeps that).
