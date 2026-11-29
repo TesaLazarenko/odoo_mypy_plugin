@@ -896,9 +896,10 @@ class OdooPlugin(Plugin):
         return owner == declared_context(self._models.profile.environment, self._modules)
 
     def _dict_get(self, ctx: MethodContext) -> Type:
-        """``get`` of ``odoo.values.*``, and of a dict of mixed values."""
+        """``get`` of ``odoo.values.*``, of a dict of mixed values, of a key ``grouped`` gave."""
         found = values_get(ctx)
         found = self._mixed.read(ctx) if found is ctx.default_return_type else found
+        found = self._recordsets.grouped_get(found, ctx)  # a key ``grouped`` gave
         return self._env.context_get(found, ctx)  # ``env.context`` (a dict up to Odoo 19)
 
     def _env_records(self, ctx: MethodContext) -> Type:

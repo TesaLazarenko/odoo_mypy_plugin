@@ -11,6 +11,11 @@ License: LGPL-3.0-or-later. Copyright (C) 2026 Taras Shabaranskyi.
 
 ### Models and records
 
+- `groups.get(key)` of a key `grouped` made is the records, without `None`:
+  `groups = records.grouped(lambda r: r.a.b)` (or `grouped("a")`), then right after it
+  `for key in records.a.mapped("b"):` (or `records.mapped("a.b")`, or the records of a
+  `Many2one` path) and `groups.get(key)` in its body, through `Many2one` fields, with
+  neither the name nor the dict bound again or changed in the body.
 - `name_create(...)` of a model with a `name` field that does not override it is
   `tuple[int, str]` (Odoo 18-19 declare `| Literal[False]`, returned only for a model
   with no `_rec_name`, which Odoo sets to `name` when the model has that field).

@@ -59,6 +59,7 @@ from mypy.typeops import make_simplified_union, true_only
 from mypy.typevars import fill_typevars_with_any
 
 from odoo_typing.classes import receiver_type
+from odoo_typing.grouped_keys import grouped_key
 from odoo_typing.hooks.models import Hooks
 from odoo_typing.hooks.nodes import (
     call_argument,
@@ -94,6 +95,7 @@ from odoo_typing.vals import RELATIONAL_CLASSES
 __all__ = ["RECORD_FUNCTIONS", "RecordsetHooks"]
 
 ITERATOR = "typing.Iterator"
+MANY2ONE = "Many2one"
 FIELDS = "_fields"
 # The module that names every field class of Odoo (``odoo.fields.Float``).
 FIELDS_MODULE = "odoo.fields"
@@ -351,6 +353,43 @@ class RecordsetHooks(Hooks):
         if isinstance(value, Instance) and value.type.has_base(self._profile.base_model):
             return value
         return lists[0]
+
+    def grouped_get(self, found: Type, ctx: MethodContext) -> Type:
+        """``groups.get(key)`` of a key ``grouped`` gave: its records, without ``None``.
+
+        :mod:`odoo_typing.grouped_keys` finds the form; here every field of its path is a
+        ``Many2one`` (one record or none for each record), but the last when the ``for``
+        goes through ``mapped`` of it: the values of any field but a ``One2many`` or a
+        ``Many2many``, which give several records for one.
+        """
+        returned = get_proper_type(found)
+        call = ctx.context
+        if (
+            not isinstance(returned, UnionType)
+            or not any(_is_none(item) for item in returned.items)
+            or not isinstance(call, CallExpr)
+        ):
+            return found
+        function = checked_function(ctx.api)
+        key = grouped_key(function, call) if function is not None else None
+        if key is None:
+            return found
+        records = receiver_type(type_checker(ctx.api).lookup_type_or_none(key.records))
+        model = self._models.model_of(records.type) if isinstance(records, Instance) else None
+        addon_name = self.registry.addon_name_for_path(ctx.api.path)
+        if model is None or addon_name is None:
+            return found
+        fields_of = self._fields_of(addon_name, ctx.api)
+        for end in range(1, len(key.path) + 1):
+            field = resolve_path(".".join(key.path[:end]), model, fields_of, "grouped()").field
+            if field is None:
+                return found
+            last = end == len(key.path)
+            if field.field_type != MANY2ONE and (
+                not last or not key.mapped or field.field_type in RELATIONAL_CLASSES
+            ):
+                return found
+        return make_simplified_union([item for item in returned.items if not _is_none(item)])
 
     def _relational_end(self, receiver: Instance, path: str, ctx: MethodContext) -> bool:
         """Whether a path ends with a relational field (``mapped`` then gives records).
@@ -919,3 +958,7 @@ def _children(node: Expression) -> list[Expression]:
     if isinstance(node, LambdaExpr):
         return [node.expr()]
     return []
+
+
+def _is_none(typ: Type) -> bool:
+    return isinstance(get_proper_type(typ), NoneType)

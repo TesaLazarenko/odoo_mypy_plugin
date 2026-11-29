@@ -112,16 +112,18 @@ declares no `id` field: `_fields["id"]` is the `fields.Id` every model has, and 
 in the class says the ids are strings. A rule could only name this model, and a rule
 that names a model is not derived from Odoo's code.
 
-### `records.grouped(key).get(value)` may be `None`
+### `records.grouped(key).get(value)` of a key the plugin does not see the dict has
 
-`pickings_by_format.get(print_format).move_ids`
-(`stock/models/stock_picking.py:2161`, `mrp/models/mrp_production.py:2879`): eight
-errors.
-`grouped` returns a `dict` and `dict.get` returns `None` for a missing key. The code is
-right because the key comes from `mapped()` of the same field on the same records, two
-statements earlier: proving it needs the values of two expressions to be related, which
-a type cannot say. Odoo 19 and 20 declare `grouped` themselves and report the same.
-`pickings_by_format[print_format]` is the form that type-checks.
+`groups.get(key)` is the records only where the `for` right after `groups =
+records.grouped(...)` goes through the same path of the same records (`checks.md`).
+Elsewhere it keeps `None`: a statement between the two, a key from other records
+(`for company in self:` over `journals.grouped("company_id")`) or from another
+expression (`groups.get(line.order_id)`), a key the code knows by its data (`groups.get
+("posted")`). In Odoo 17, 18, 19 and 20, 4 or 5 functions each read such a dict by `get`
+in the `for` right after it over the same path; the only other `for` right after a
+`grouped` that reads the dict by `get` goes through other records (`l10n_tr_nilvera`,
+and `discuss_channel` in Odoo 20), where the key may be missing (an AST scan of the
+sources, 2026-11-29). `groups[key]` is the form that type-checks.
 
 ### A value whose type depends on another value
 

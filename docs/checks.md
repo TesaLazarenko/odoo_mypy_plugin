@@ -105,6 +105,20 @@ plugin:
   `lambda p: p.a and p.b` read off its parameter (not `or`, a path, another name, a
   lambda with another parameter that the call `func(record)` leaves without a value, or
   one with `:=`).
+- **`groups.get(key)` of a key `grouped` made** is the records, not `| None`:
+  `by_format = pickings.grouped(lambda p: p.picking_type_id.label_format)`, then right
+  after it `for label_format in pickings.picking_type_id.mapped("label_format"):` and
+  `by_format.get(label_format)` in its body. `grouped` makes a key of the value of its key
+  for each record (a field name reads that field), and the `for` goes through the same
+  path from the same records (`records.mapped("a.b")`, `records.a.mapped("b")`, or the
+  records of a `Many2one` path, `for partner in records.partner_id:`), so each value is
+  a key. The fields of the path before its last are `Many2one` (one record or none for
+  each record; a `One2many` gives several, all of them the key), and so is the last one
+  when the `for` goes through records; the body binds neither the name nor the dict,
+  reads the dict only by `get`, and calls it in the pass (not in a `lambda`, a
+  generator, or a list or set comprehension); no function defined in the function uses
+  the dict but by `get` (`def drop(): groups.clear()`), and no `def` there uses the name
+  (`nonlocal`). Otherwise `get` keeps `None` (`grouped_keys`).
 - **The functions the ORM calls with records** are checked with those records: the
   parameter of `filtered(lambda line: ...)`, `mapped(...)`, `sorted(key=...)` and
   `grouped(...)` is a record of the receiver (Odoo 17 and 18 declare no type for it;

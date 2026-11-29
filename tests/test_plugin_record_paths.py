@@ -375,3 +375,107 @@ def test_read_rows_the_function_completes(run_mypy: RunMypy) -> None:
         assert f'"{key}"' in messages[0]
     # ``name`` stays required: ``get`` gives no ``None``.
     assert messages[1] == '17: note: Revealed type is "str | Literal[False]"'
+
+
+GROUPED_KEYS = """
+from odoo import models
+
+class Line(models.Model):
+    _inherit = "t.line"
+
+    def proven(self) -> None:
+        groups = self.grouped(lambda line: line.order_id.name)
+        for name in self.order_id.mapped("name"):
+            reveal_type(groups.get(name))
+        groups = self.grouped("order_id")
+        for order in self.order_id:
+            reveal_type(groups.get(order))
+        groups = self.grouped("label")
+        for label in self.mapped("label"):
+            reveal_type(groups.get(label))
+
+    def unproven(self) -> None:
+        lines = self.search([])
+        groups = self.grouped("order_id")
+        for order in lines.order_id:
+            reveal_type(groups.get(order))
+        groups = self.grouped(lambda line: line.order_id.name)
+        for name in self.order_id.name:
+            reveal_type(groups.get(name))
+        groups = self.grouped("order_id")
+        lines = self.browse()
+        for order in self.order_id:
+            reveal_type(groups.get(order))
+        groups = self.grouped("order_id")
+        for order in self.order_id:
+            groups.pop(order)
+            reveal_type(groups.get(order))
+        groups = self.grouped("order_id")
+        for order in self.order_id:
+            order = lines.order_id
+            reveal_type(groups.get(order))
+        groups = self.grouped("order_id")
+        for order in self.order_id:
+            later = lambda: groups.get(order)
+            reveal_type(later())
+
+class Order(models.Model):
+    _inherit = "t.order"
+
+    def unproven(self) -> None:
+        groups = self.grouped("line_ids")
+        for line in self.line_ids:
+            reveal_type(groups.get(line))
+        groups = self.grouped(lambda order: order.line_ids.order_id)
+        for order in self.line_ids.order_id:
+            reveal_type(groups.get(order))
+        groups = self.grouped("partner_id")
+        for partner in self.line_ids.order_id.partner_id:
+            reveal_type(groups.get(partner))
+        groups = self.grouped("line_ids")
+        for line in self.mapped("line_ids"):
+            reveal_type(groups.get(line))
+
+    def closure(self) -> None:
+        def drop() -> None:
+            groups.clear()
+        groups = self.grouped("partner_id")
+        for partner in self.partner_id:
+            drop()
+            reveal_type(groups.get(partner))
+
+    def nonlocals(self) -> None:
+        groups = self.grouped("partner_id")
+        for partner in self.partner_id:
+            def other() -> None:
+                nonlocal partner
+                partner = self.partner_id
+            other()
+            reveal_type(groups.get(partner))
+"""
+
+
+def test_a_key_grouped_gave(run_mypy: RunMypy) -> None:
+    """``grouped`` then a ``for`` over ``mapped`` of the same path: ``get`` finds records."""
+    messages = _messages(run_mypy, GROUPED_KEYS)
+
+    line, order = "t_use.models.Line", "t_use.models.Order"
+    assert messages == [
+        f'10: note: Revealed type is "{line}"',  # ``order_id.mapped("name")``: a ``Char``
+        f'13: note: Revealed type is "{line}"',  # the records of a ``Many2one``
+        f'16: note: Revealed type is "{line}"',  # a field name, ``mapped`` of it
+        f'22: note: Revealed type is "{line} | None"',  # other records
+        '24: error: Item "bool" of "str | Literal[False]" has no attribute "__iter__" (not'
+        " iterable)  [union-attr]",
+        f'25: note: Revealed type is "{line} | None"',  # the characters of a ``Char``
+        f'29: note: Revealed type is "{line} | None"',  # a statement between
+        f'33: note: Revealed type is "{line} | None"',  # the dict changed in the body
+        f'37: note: Revealed type is "{line} | None"',  # the name bound again in the body
+        f'41: note: Revealed type is "{line} | None"',  # a ``lambda`` may run after the pass
+        f'49: note: Revealed type is "{order} | None"',  # a ``One2many`` key: several lines
+        f'52: note: Revealed type is "{order} | None"',  # a ``One2many`` on the path
+        f'55: note: Revealed type is "{order} | None"',  # another path
+        f'58: note: Revealed type is "{order} | None"',  # ``mapped`` of a ``One2many``
+        f'66: note: Revealed type is "{order} | None"',  # a closure changes the dict
+        f'75: note: Revealed type is "{order} | None"',  # a closure binds the name
+    ]

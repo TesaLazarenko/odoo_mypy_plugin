@@ -282,6 +282,23 @@ once it can be.
   through a local that may hold it, `rows = ids`, `rows += [0]`): a field
   of an empty recordset reads `False`.
 
+- **Keys `grouped` made** (`odoo_typing.grouped_keys`). The method hook of `dict.get`,
+  where its result holds `None`, asks whether the call is `groups.get(name)` of a local
+  dict and a local name, in the body of the innermost `for` binding the name around it
+  (the statements around the call are found by their source spans), and the statement
+  right before that `for` in its block binds the dict to `records.grouped("a")` or
+  `grouped(lambda r: r.a.b)` of a name. The `for` must go through the same path from the
+  same name (`records.a.mapped("b")`, `records.mapped("a.b")`, `records.a.b`), and its
+  body may not bind the name (by any binding `rebound` collects) or hold the dict but as
+  the receiver of `get`, nor hold the call in a lambda or a generator (mypy's list and
+  set comprehensions wrap one). Nor may a function defined in the function, which a call
+  in the body may run: a `def` or a `lambda` other than the key of `grouped` may hold the
+  dict only as the receiver of `get`, and a `def` may not hold the name. The hook then
+  follows the path through the fields of the records' model, as the reading addon sees
+  them: `Many2one` up to the last field, which may be any field but a `One2many` or a
+  `Many2many` where the `for` goes through `mapped`; the result is the union without
+  `None`.
+
 - **Fields an assertion uses** (`odoo_typing.asserted`). The same hook asks whether the
   member expression is one that an assertion of the function being checked uses. The
   module walks the arguments of each call `x.assert...(...)` once per function (kept for
